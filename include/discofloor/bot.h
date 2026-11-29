@@ -15,6 +15,10 @@ namespace discofloor
 	// These settings can be loaded from and saved to a config file, see the config struct below
 	struct bot_settings
 	{
+		// Shut down the bot if it hasn't entered a ready state after this many seconds
+		// Set to 0 to disable the watchdog completely
+		unsigned int watchdog_seconds = 60;
+
 		// Chat prefix for old-style commands (can be set to blank to disable)
 		std::string prefix = "";
 
@@ -163,6 +167,10 @@ namespace discofloor
 
 		dpp::user app_owner_;
 		std::shared_mutex app_owner_mutex_;
+
+		dpp::timer watchdog_handle = SIZE_MAX;
+		void watchdog();
+		void cancel_watchdog();
 
 		std::atomic_bool ready_init_done_ = false;
 

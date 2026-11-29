@@ -10,6 +10,7 @@ namespace discofloor
     {
         return
         {
+            { "watchdog_seconds", watchdog_seconds },
             { "prefix", prefix },
             { "disabled_modules", disabled_modules },
             { "data_folder", data_folder },
@@ -20,6 +21,7 @@ namespace discofloor
 
     bool bot_settings::json_to_struct(const nlohmann::json& data, const bulbtils::file::settings& load_settings)
     {
+        json_try_at(data, load_settings, "watchdog_seconds", watchdog_seconds, true);
         json_try_at(data, load_settings, "prefix", prefix, true);
         json_try_at(data, load_settings, "disabled_modules", disabled_modules, true);
         json_try_at(data, load_settings, "data_folder", data_folder, true);
@@ -795,12 +797,31 @@ namespace discofloor
         }
     }
 
+    void bot::watchdog()
+    {
+        auto watchdog_interval = settings_.watchdog_seconds;
+        log(dpp::ll_info, std::format("Watchdog timed out - bot not ready after {} second{}", watchdog_interval, watchdog_interval == 1 ? "" : "s"));
+        cancel_watchdog();
+        shutdown();
+    }
+
+    void bot::cancel_watchdog()
+    {
+        if (watchdog_handle != SIZE_MAX)
+        {
+            stop_timer(watchdog_handle);
+            watchdog_handle = SIZE_MAX;
+        }
+    }
+
     dpp::task<void> bot::ready_event(const dpp::ready_t& event)
     {
         if (dpp::run_once<struct ready_event_init>())
         {
             auto cluster = static_cast<bot*>(event.owner);
             cluster->ready_init_done_ = true;
+
+            cluster->cancel_watchdog();
             cluster->create_commands_async();
 
             // we don't need log_event here, we don't care which cluster connects first (in case there are multiple in this program)
@@ -1015,6 +1036,17 @@ namespace discofloor
 
     void bot::after_construction()
     {
+        auto watchdog_interval = settings_.watchdog_seconds;
+        if (watchdog_interval != 0)
+        {
+            watchdog_handle = start_timer([this](const dpp::timer) { watchdog(); }, watchdog_interval);
+            log(dpp::ll_info, std::format("Watchdog initiated - {} second{}", watchdog_interval, watchdog_interval == 1 ? "" : "s"));
+        }
+        else
+        {
+            log(dpp::ll_info, "Watchdog disabled");
+        }
+
         // attach our own events first (modules do it in their own inits, but we do their commands ourselves later)
         on_ready.attach(ready_event);
 
