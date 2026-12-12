@@ -290,6 +290,8 @@ namespace discofloor
 
 		dpp::snowflake user_;
 
+		bool ephemeral_;
+
 		time_t last_update_ = std::time(nullptr);
 		timed_interaction timed_interaction_;
 
@@ -326,22 +328,22 @@ namespace discofloor
 		// This function accepts manually supplying interaction ID, owning cluster and token, as well as guild, channel and message IDs
 		timed_book(const std::string& title, const std::vector<std::vector<dpp::component>>& contents, timeout_method tm, dpp::snowflake user, size_t initial_page,
 			dpp::snowflake interaction_id, dpp::cluster* owner, const std::string& token, dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message,
-			bool is_guild_interaction, uint32_t lifespan_seconds);
+			bool is_guild_interaction, uint32_t lifespan_seconds, bool ephemeral = false);
 
 		// Construct a timed book using the standard title, timeout method, owning user, initial page and lifespan (in seconds)
 		// This function accepts a vector of component vectors for contents - each component vector will be its own page
 		// This function accepts the owning cluster as well as interaction object
 		timed_book(const std::string& title, const std::vector<std::vector<dpp::component>>& contents, timeout_method tm, dpp::snowflake user, size_t initial_page,
-			dpp::cluster* owner, const dpp::interaction& interaction, uint32_t lifespan_seconds)
+			dpp::cluster* owner, const dpp::interaction& interaction, uint32_t lifespan_seconds, bool ephemeral = false)
 			: timed_book(title, contents, tm, user, initial_page, interaction.id, owner, interaction.token,
-				interaction.guild_id, interaction.channel_id, interaction.message_id, interaction.is_guild_interaction(), lifespan_seconds) {}
+				interaction.guild_id, interaction.channel_id, interaction.message_id, interaction.is_guild_interaction(), lifespan_seconds, ephemeral) {}
 
 		// Construct a timed book using the standard title, timeout method, owning user, initial page and lifespan (in seconds)
 		// This function accepts a vector of component vectors for contents - each component vector will be its own page
 		// This function accepts an interaction_create event
 		timed_book(const std::string& title, const std::vector<std::vector<dpp::component>>& contents, timeout_method tm, dpp::snowflake user, size_t initial_page,
-			const dpp::interaction_create_t& interaction_create, uint32_t lifespan_seconds)
-			: timed_book(title, contents, tm, user, initial_page, interaction_create.owner, interaction_create.command, lifespan_seconds) {}
+			const dpp::interaction_create_t& interaction_create, uint32_t lifespan_seconds, bool ephemeral = false)
+			: timed_book(title, contents, tm, user, initial_page, interaction_create.owner, interaction_create.command, lifespan_seconds, ephemeral) {}
 
 		virtual ~timed_book() override final;
 
