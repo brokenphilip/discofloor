@@ -1,9 +1,68 @@
-#include <discofloor/timed_interaction.h>
+#include <discofloor/timed.h>
 
 #include <discofloor/utility.h>
 
 namespace discofloor
 {
+	i_timed* timed_manager::unit::get_object()
+	{
+		outside_references++;
+		return unit_object.get();
+	}
+
+	void timed_manager::unit::release_object()
+	{
+		if (outside_references == 0)
+		{
+			throw std::runtime_error("There's no reference to release");
+		}
+		outside_references--;
+	}
+
+	i_timed* timed_manager::get(handle h)
+	{
+		std::shared_lock _(mutex);
+		for (auto& unit : units)
+		{
+			if (unit.get_handle() == h)
+			{
+				return unit.get_object();
+			}
+		}
+		return nullptr;
+	}
+
+	bool timed_manager::release(handle h)
+	{
+		std::shared_lock _(mutex);
+		for (auto& unit : units)
+		{
+			if (unit.get_handle() == h)
+			{
+				unit.release_object();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void timed_manager::update()
+	{
+		std::unique_lock _(mutex);
+		std::erase_if(units, [](auto& unit)
+		{
+			auto object = unit.get_object();
+
+			auto timed_out = object->timed_out();
+			auto no_refs = unit.get_outside_references() == 1 /* just us */;
+
+			unit.release_object();
+
+			// timed out and no outside references - safe to delete!
+			return timed_out && no_refs;
+		});
+	}
+
 	void timed_interaction::on_timeout(bool skip_callback)
 	{
 		std::unique_lock _(mutex_);
@@ -583,7 +642,7 @@ namespace discofloor
 	timed_book::timed_book(const std::string& title, const std::vector<std::vector<dpp::component>>& contents, timeout_method tm, dpp::snowflake user,
 		size_t initial_page, dpp::snowflake interaction_id, dpp::cluster* owner, const std::string& token,
 		dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message, bool is_guild_interaction, uint32_t lifespan_seconds)
-		: title_(title), contents_(contents), timeout_method_(tm), user_(user),
+		: id_(next_id_++), title_(title), contents_(contents), timeout_method_(tm), user_(user),
 		timed_interaction_(owner, token, guild, channel, message, is_guild_interaction, lifespan_seconds, [this](timed_interaction&) { on_timeout(); })
 	{
 		if (tm >= tm_count)
@@ -670,10 +729,9 @@ namespace discofloor
 		return false;
 	}
 
-	std::vector<std::string> timed_book::split_contents(const std::string& contents, const std::string& main_separator,
+	/*std::vector<std::string> timed_book::split_contents(const std::string& contents, const std::string& main_separator,
 		const std::initializer_list<std::string>& backup_separators, size_t min_length, size_t max_length)
 	{
-		/*
 		auto split_using_backup_separators = [&backup_separators](const std::string& contents)
 			{
 
@@ -703,8 +761,8 @@ namespace discofloor
 		for (auto& page : pages)
 		{
 			if (page.size())
-		}*/
+		}
 
 		return std::vector<std::string>();
-	}
+	}*/
 }

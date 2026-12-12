@@ -807,11 +807,21 @@ namespace discofloor
 
     void bot::cancel_watchdog()
     {
-        if (watchdog_handle != SIZE_MAX)
+        if (watchdog_handle_ != SIZE_MAX)
         {
-            stop_timer(watchdog_handle);
-            watchdog_handle = SIZE_MAX;
+            stop_timer(watchdog_handle_);
+            watchdog_handle_ = SIZE_MAX;
         }
+    }
+
+    timed_manager* bot::get_valid_timed_manager()
+    {
+        auto manager = timed_manager_.get();
+        if (manager)
+        {
+            return manager;
+        }
+        throw std::runtime_error("Timed manager unavailable - bot shutting down");
     }
 
     dpp::task<void> bot::ready_event(const dpp::ready_t& event)
@@ -1039,13 +1049,16 @@ namespace discofloor
         auto watchdog_interval = settings_.watchdog_seconds;
         if (watchdog_interval != 0)
         {
-            watchdog_handle = start_timer([this](const dpp::timer) { watchdog(); }, watchdog_interval);
+            watchdog_handle_ = start_timer([this](const dpp::timer) { watchdog(); }, watchdog_interval);
             log(dpp::ll_info, std::format("Watchdog initiated - {} second{}", watchdog_interval, watchdog_interval == 1 ? "" : "s"));
         }
         else
         {
             log(dpp::ll_info, "Watchdog disabled");
         }
+
+        timed_manager_ = std::make_unique<timed_manager>();
+        manager_timer_handle_ = start_timer([this](const dpp::timer) { timed_manager_.get()->update(); }, 60);
 
         // attach our own events first (modules do it in their own inits, but we do their commands ourselves later)
         on_ready.attach(ready_event);
@@ -1125,22 +1138,32 @@ namespace discofloor
         log(dpp::ll_info, std::format("Loaded {} module{}{}", loaded_modules_.size(), loaded_modules_.size() == 1 ? "" : "s", module_names));
     }
 
-    bot::~bot()
+    void bot::before_destruction()
     {
-        // if modules aren't destroyed yet, do it now
+        // destroy all potentially active timers
+        cancel_watchdog();
+        stop_timer(manager_timer_handle_);
+
+        // destroy the manager and all of its timed objects
+        // we will get rate limited after about 8 of these, though i guess that's good enough
+        timed_manager_.reset();
+
+        // destroy loaded modules in reverse order of initialization
         for (auto& loaded_module : std::views::reverse(loaded_modules_))
         {
             loaded_module->destroy(*this);
         }
     }
 
+    bot::~bot()
+    {
+        before_destruction();
+    }
+
     void bot::full_shutdown()
     {
-        // destroy loaded modules in reverse order of initialization
-        for (auto& loaded_module : std::views::reverse(loaded_modules_))
-        {
-            loaded_module->destroy(*this);
-        }
+        // just to be sure
+        before_destruction();
         loaded_modules_.clear();
 
         // HACK: ideally we'd use a unique_lock for the cluster's shards_mutex, but it is inaccessible (private)
@@ -1161,7 +1184,9 @@ namespace discofloor
             }
         }
 
-        while (true)
+        // force death after about a minute worth of attempts
+        int attempts = 0;
+        while (attempts < 60)
         {
             // give the shards time to die (checking every second should be good enough)
             std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -1169,9 +1194,10 @@ namespace discofloor
             {
                 break;
             }
+            attempts++;
         }
 
-        // now let the bot gracefully shut down
+        // now let the bot "gracefully" shut down
         shutdown();
     }
 

@@ -4,6 +4,7 @@
 #include <discofloor/bot_module.h>
 #include <discofloor/json.h>
 #include <discofloor/utility.h>
+#include <discofloor/timed.h>
 
 #include <bulbtils/time.h>
 
@@ -168,9 +169,13 @@ namespace discofloor
 		dpp::user app_owner_;
 		std::shared_mutex app_owner_mutex_;
 
-		dpp::timer watchdog_handle = SIZE_MAX;
+		dpp::timer watchdog_handle_ = SIZE_MAX;
 		void watchdog();
 		void cancel_watchdog();
+
+		std::unique_ptr<timed_manager> timed_manager_;
+		dpp::timer manager_timer_handle_ = SIZE_MAX;
+		timed_manager* get_valid_timed_manager();
 
 		std::atomic_bool ready_init_done_ = false;
 
@@ -182,6 +187,7 @@ namespace discofloor
 		bulbtils::file::settings data_file_settings(dpp::snowflake id, const std::string& name);
 
 		void after_construction();
+		void before_destruction();
 	public:
 		// Create a discofloor bot using loaded configuration data based on a D++ cluster, with NO initial logging functionality
 		inline bot(const bot_config& config, uint32_t intents = dpp::i_default_intents,
@@ -277,5 +283,23 @@ namespace discofloor
 
 		// Returns this bot's counts, see the bot_counts data structure above
 		dpp::task<bot_counts> co_get_counts();
+
+		// Using the bot's own timed manager, create a managed timed object
+		template <typename T, typename... Args> requires std::derived_from<T, i_timed>
+		timed_manager::handle create_timed(Args&&... args)
+		{
+			return get_valid_timed_manager()->create<T>(std::forward<Args>(args)...);
+		}
+
+		// Using the bot's own timed manager, get a pointer and increment the reference to a timed object
+		// Returns a pointer to the timed object if it exists, nullptr if it doesn't
+		// NOTE: Always release(h) when done!
+		inline i_timed* get_timed(timed_manager::handle h) { return get_valid_timed_manager()->get(h); }
+
+		// Using the bot's own timed manager, decrement the reference to a timed object
+		// Returns true if an object with this handle exists, false if it doesn't
+		// Throws a runtime error if the reference count is already zero
+		// NOTE: if you wanted to delete a timed object, force its timeout via get(h) before calling this
+		bool release_timed(timed_manager::handle h) { return get_valid_timed_manager()->release(h); }
 	};
 }

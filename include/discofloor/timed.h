@@ -8,6 +8,65 @@ namespace discofloor
 {
 	class timed_interaction;
 
+	// The base of all timed interactions, with a "timed out" function, for use with the manager
+	struct i_timed
+	{
+		virtual ~i_timed() {}
+		virtual bool timed_out() const = 0;
+	};
+
+	// The manager of all timed (interface) classes, used by a discofloor bot
+	// (but you may also create one yourself if you wish)
+	// This manager frees timed out objects each update() - discofloor bots call this every minute
+	class timed_manager
+	{
+	public:
+		using handle = uint32_t;
+	private:
+		class unit
+		{
+			static inline handle counter = 1;
+
+			handle unit_handle;
+			std::unique_ptr<i_timed> unit_object;
+
+			int outside_references = 0;
+		public:
+			inline unit(std::unique_ptr<i_timed> unit_object) : unit_handle(counter++), unit_object(std::move(unit_object)) {}
+
+			inline handle get_handle() { return unit_handle; }
+
+			i_timed* get_object();
+			void release_object();
+
+			inline int get_outside_references() { return outside_references; }
+		};
+		std::vector<unit> units;
+		std::shared_mutex mutex;
+	public:
+		// Create a managed timed object
+		template <typename T, typename... Args> requires std::derived_from<T, i_timed>
+		handle create(Args&&... args)
+		{
+			std::unique_lock _(mutex);
+			return units.emplace_back(std::make_unique<T>(std::forward<Args>(args)...)).get_handle();
+		}
+
+		// Get a pointer and increment the reference to a timed object
+		// Returns a pointer to the timed object if it exists, nullptr if it doesn't
+		// NOTE: Always release(h) when done!
+		i_timed* get(handle h);
+
+		// Decrement the reference to a timed object
+		// Returns true if an object with this handle exists, false if it doesn't
+		// Throws a runtime error if the reference count is already zero
+		// NOTE: if you wanted to delete a timed object, force its timeout via get(h) before calling this
+		bool release(handle h);
+
+		// Check all timed objects, and free the ones that have timed out
+		void update();
+	};
+
 	// Called when a timed_interaction is timing out, with the (timed-out) interaction itself as the parameter
 	// This is also called upon (early/manual) destruction of a timed_interaction (unless timed out already)
 	// Use this as a final resort to get, and then edit or delete its contents before it's invalid
@@ -20,8 +79,8 @@ namespace discofloor
 	// - the interaction itself
 	// - the event that created the interaction
 	// ...this class provides a wrapper for interactions that can time out
-	// When creating or updating this object, make sure to do it as soon as the interaction is created
-	class timed_interaction
+	// Make sure to create/update this object as soon as the interaction is created for ideal timeout synchronization
+	class timed_interaction : public i_timed
 	{
 		mutable std::shared_mutex mutex_;
 
@@ -109,7 +168,7 @@ namespace discofloor
 		timed_interaction(const dpp::interaction_create_t& interaction_create, uint32_t lifespan_seconds, on_timeout_fn on_timeout)
 			: timed_interaction(interaction_create.owner, interaction_create.command, lifespan_seconds, on_timeout) {}
 
-		~timed_interaction();
+		virtual ~timed_interaction() override;
 
 		// Update a timed interaction with new interaction data, resetting the timer (and reviving the timed interaction if it timed out already)
 		// You may also optionally supply a new lifespan or timeout callback - blank these values out to use the already existing ones
@@ -132,7 +191,7 @@ namespace discofloor
 		// Returns whether this interaction has timed out and is no longer valid
 		// Consider deleting timed-out interactions (but NOT in on_timeout_fn)
 		// To avoid TOCTOU, if using get/edit/remove/followup, manually catch timed_out_error instead
-		bool timed_out() const;
+		virtual bool timed_out() const override final;
 
 		// Is this timed interaction from a guild-installed bot
 		// Returns false if it's from a user-installed bot instead
@@ -195,7 +254,8 @@ namespace discofloor
 		auto co_followup_edit(const dpp::snowflake& fu_msg_id, const dpp::message& new_msg) const;
 	};
 
-	class timed_book
+	// Timed books are a special "type" of timed interaction that can have pages each with their own content (like a book)
+	class timed_book : public i_timed
 	{
 	public:
 		enum timeout_method : uint8_t
@@ -283,7 +343,7 @@ namespace discofloor
 			const dpp::interaction_create_t& interaction_create, uint32_t lifespan_seconds)
 			: timed_book(title, contents, tm, user, initial_page, interaction_create.owner, interaction_create.command, lifespan_seconds) {}
 
-		~timed_book();
+		virtual ~timed_book() override final;
 
 		// Modify the title and contents of this timed book using the provided callback
 		// Will throw timed_out_error if the timed book has timed out
@@ -331,7 +391,7 @@ namespace discofloor
 		inline auto force_timeout() { timed_interaction_.force_timeout(false); }
 
 		// Has this book timed out?
-		inline auto timed_out() const { return timed_interaction_.timed_out(); }
+		inline virtual bool timed_out() const override final { return timed_interaction_.timed_out(); }
 
 		// Get the owning cluster of this timed book. Use this to register additional button events
 		inline auto owner() const { return timed_interaction_.owner(); }
@@ -339,6 +399,7 @@ namespace discofloor
 		// Get the lifespan of this timed book, in seconds
 		inline auto lifespan_seconds() const { return timed_interaction_.lifespan_seconds(); }
 
+		// (((TODO)))
 		// Given a large string of "contents", this function splits the string into multiple smaller content strings - pages - and returns a vector of them
 		// This utility function is useful when you have a large string that you want to easily split into pages to pass to a timed_book's constructor
 		//
@@ -362,7 +423,7 @@ namespace discofloor
 		// - a "main_separator" whenever possible for full control over paging, but ensure it can't come from regular user input
 		// - backup separators whenever possible, ideally using whitespace, to avoid awkward content string cutoffs
 		// - sensible minimum and maximum lengths for best output results, while also not being blocked by the Discord API
-		static std::vector<std::string> split_contents(const std::string& contents, const std::string& main_separator = "",
-			const std::initializer_list<std::string>& backup_separators = { "\n\n", "\n", " " }, size_t min_length = 100, size_t max_length = 3'000);
+		/*static std::vector<std::string> split_contents(const std::string& contents, const std::string& main_separator = "",
+			const std::initializer_list<std::string>& backup_separators = { "\n\n", "\n", " " }, size_t min_length = 100, size_t max_length = 3'000);*/
 	};
 }
