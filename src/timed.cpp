@@ -398,11 +398,16 @@ namespace discofloor
 			"Interaction expires at " + dpp::utility::timestamp(last_update_ + timed_interaction_.lifespan_seconds(), dpp::utility::tf_short_time) :
 			"This interaction has expired";
 
-		std::string user = user_ ? "Only " + dpp::utility::user_mention(user_) : "Anyone";
-
 		dpp::component footer_content;
 		footer_content.set_type(dpp::cot_text_display);
-		footer_content.set_content(std::format("-# {} can control this menu\n-# {}", user, expiry));
+		if (user_)
+		{
+			footer_content.set_content(std::format("-# Only {} can control this menu\n-# {}", dpp::utility::user_mention(user_), expiry));
+		}
+		else
+		{
+			footer_content.set_content(std::format("-# {}", expiry));
+		}
 
 		auto page_count = contents_.size();
 		auto disable_first_prev = (index == 0) || !buttons_enabled;
@@ -471,7 +476,7 @@ namespace discofloor
 		container.add_component_v2(footer_content);
 		container.add_component_v2(actions);
 
-		if (ephemeral_)
+		if (!user_)
 		{
 			return dpp::message().set_flags(dpp::m_using_components_v2 | dpp::m_ephemeral).add_component_v2(container);
 		}
@@ -645,8 +650,8 @@ namespace discofloor
 
 	timed_book::timed_book(const std::string& title, const std::vector<std::vector<dpp::component>>& contents, timeout_method tm, dpp::snowflake user,
 		size_t initial_page, dpp::snowflake interaction_id, dpp::cluster* owner, const std::string& token,
-		dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message, bool is_guild_interaction, uint32_t lifespan_seconds, bool ephemeral)
-		: id_(next_id_++), title_(title), contents_(contents), timeout_method_(tm), user_(user), ephemeral_(ephemeral),
+		dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message, bool is_guild_interaction, uint32_t lifespan_seconds)
+		: id_(next_id_++), title_(title), contents_(contents), timeout_method_(tm), user_(user),
 		timed_interaction_(owner, token, guild, channel, message, is_guild_interaction, lifespan_seconds, [this](timed_interaction&) { on_timeout(); })
 	{
 		if (tm >= tm_count)
@@ -722,7 +727,7 @@ namespace discofloor
 			return true;
 		}
 
-		// if user is 0, anyone can use the menu, otherwise check for user id
+		// if user is 0, message is ephemeral so it doesn't matter, otherwise check for user id
 		// it will also fire for library-user-specified buttons, this is intentional
 		if (user_ && event.command.usr.id != user_)
 		{
