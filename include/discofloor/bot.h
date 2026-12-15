@@ -227,6 +227,7 @@ namespace discofloor
 		inline dpp::message format_error_reply(const std::string& error) { return reply_error_message_(error); }
 
 		// Given the command name and type, get a copy of the command
+		// Returns nullopt if a command with the given name does not exist
 		std::optional<bot_command> get_command(const std::string& name, dpp::slashcommand_contextmenu_type type);
 
 		// Append the bot's own logging functions to a file settings structure
