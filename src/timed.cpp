@@ -87,7 +87,7 @@ namespace discofloor
 		{
 			lifespan_seconds_ = minimum_lifespan_seconds;
 		}
-		if (!is_guild_interaction() && lifespan_seconds_ > recommended_lifespan_seconds)
+		if (uses_token() && lifespan_seconds_ > recommended_lifespan_seconds)
 		{
 			lifespan_seconds_ = recommended_lifespan_seconds;
 		}
@@ -99,17 +99,17 @@ namespace discofloor
 	}
 
 	timed_interaction::timed_interaction(dpp::cluster* owner, const std::string& token, dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message,
-		bool is_guild_interaction, uint32_t lifespan_seconds, on_timeout_fn on_timeout)
+		bool is_guild_interaction, bool is_ephemeral, uint32_t lifespan_seconds, on_timeout_fn on_timeout)
 		: owner_(owner), token_(token), on_timeout_(on_timeout), guild_(guild), channel_(channel), message_(message),
-		guild_interaction_(is_guild_interaction), lifespan_seconds_(lifespan_seconds)
+		guild_interaction_(is_guild_interaction), ephemeral_(is_ephemeral), lifespan_seconds_(lifespan_seconds)
 	{
 		if (!owner)
 		{
 			throw std::invalid_argument("Cluster cannot be null");
 		}
-		if (token.empty())
+		if (uses_token() && token.empty())
 		{
-			throw std::invalid_argument("Token cannot be empty");
+			throw std::invalid_argument("User-installed bot interactions (as well as ephemeral guild-installed bot interactions) require a token.");
 		}
 		if (!on_timeout)
 		{
@@ -126,6 +126,10 @@ namespace discofloor
 	void timed_interaction::update(const std::string& token, dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message,
 		uint32_t lifespan_seconds, on_timeout_fn on_timeout)
 	{
+		if (uses_token() && token.empty())
+		{
+			throw std::invalid_argument("User-installed bot interactions (as well as ephemeral guild-installed bot interactions) require a token.");
+		}
 		{
 			std::unique_lock _(mutex_);
 			if (timer_handle_)
@@ -167,13 +171,13 @@ namespace discofloor
 	{
 		with_mutex_shared_lock_and_timer_handle_check([this, &callback]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
 			{
-				owner_->message_get(message_, channel_, callback);
+				owner_->interaction_response_get_original(token_, callback);
 			}
 			else
 			{
-				owner_->interaction_response_get_original(token_, callback);
+				owner_->message_get(message_, channel_, callback);
 			}
 		});
 	}
@@ -182,13 +186,13 @@ namespace discofloor
 	{
 		return with_mutex_shared_lock_and_timer_handle_check([this]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
 			{
-				return owner_->co_message_get(message_, channel_);
+				return owner_->co_interaction_response_get_original(token_);
 			}
 			else
 			{
-				return owner_->co_interaction_response_get_original(token_);
+				return owner_->co_message_get(message_, channel_);
 			}
 		});
 	}
@@ -197,17 +201,17 @@ namespace discofloor
 	{
 		with_mutex_shared_lock_and_timer_handle_check([this, &new_msg, &callback]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				owner_->interaction_response_edit(token_, new_msg, callback);
+			}
+			else
 			{
 				auto msg = new_msg;
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				msg.id = message_;
 				owner_->message_edit(msg, callback);
-			}
-			else
-			{
-				owner_->interaction_response_edit(token_, new_msg, callback);
 			}
 		});
 	}
@@ -216,17 +220,17 @@ namespace discofloor
 	{
 		return with_mutex_shared_lock_and_timer_handle_check([this, &new_msg]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				return owner_->co_interaction_response_edit(token_, new_msg);
+			}
+			else
 			{
 				auto msg = new_msg;
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				msg.id = message_;
 				return owner_->co_message_edit(msg);
-			}
-			else
-			{
-				return owner_->co_interaction_response_edit(token_, new_msg);
 			}
 		});
 	}
@@ -235,15 +239,15 @@ namespace discofloor
 	{
 		with_mutex_shared_lock_and_timer_handle_check([this, &callback]()
 		{
-			if (is_guild_interaction())
-			{
-				owner_->message_delete(message_, channel_, callback);
-			}
-			else
+			if (uses_token())
 			{
 				// i'm not sure if this was named "followup" by mistake but this works just fine for responses
 				// it even says that it's for responses in the comments (whereas you can't delete followups)
 				owner_->interaction_followup_delete(token_, callback);
+			}
+			else
+			{
+				owner_->message_delete(message_, channel_, callback);
 			}
 		});
 	}
@@ -252,13 +256,13 @@ namespace discofloor
 	{
 		return with_mutex_shared_lock_and_timer_handle_check([this]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
 			{
-				return owner_->co_message_delete(message_, channel_);
+				return owner_->co_interaction_followup_delete(token_);
 			}
 			else
 			{
-				return owner_->co_interaction_followup_delete(token_);
+				return owner_->co_message_delete(message_, channel_);
 			}
 		});
 	}
@@ -267,17 +271,17 @@ namespace discofloor
 	{
 		with_mutex_shared_lock_and_timer_handle_check([this, &followup_msg, &callback]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				owner_->interaction_followup_create(token_, followup_msg, callback);
+			}
+			else
 			{
 				auto msg = followup_msg;
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				msg.id = 0;
 				owner_->message_create(msg, callback);
-			}
-			else
-			{
-				owner_->interaction_followup_create(token_, followup_msg, callback);
 			}
 		});
 	}
@@ -286,17 +290,17 @@ namespace discofloor
 	{
 		return with_mutex_shared_lock_and_timer_handle_check([this, &followup_msg]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				return owner_->co_interaction_followup_create(token_, followup_msg);
+			}
+			else
 			{
 				auto msg = followup_msg;
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				msg.id = 0;
 				return owner_->co_message_create(msg);
-			}
-			else
-			{
-				return owner_->co_interaction_followup_create(token_, followup_msg);
 			}
 		});
 	}
@@ -305,13 +309,13 @@ namespace discofloor
 	{
 		with_mutex_shared_lock_and_timer_handle_check([this, &fu_msg_id, &callback]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
 			{
-				owner_->message_get(fu_msg_id, channel_, callback);
+				owner_->interaction_followup_get(token_, fu_msg_id, callback);
 			}
 			else
 			{
-				owner_->interaction_followup_get(token_, fu_msg_id, callback);
+				owner_->message_get(fu_msg_id, channel_, callback);
 			}
 		});
 	}
@@ -320,13 +324,13 @@ namespace discofloor
 	{
 		return with_mutex_shared_lock_and_timer_handle_check([this, &fu_msg_id]()
 		{
-			if (is_guild_interaction())
+			if (uses_token())
 			{
-				return owner_->co_message_get(fu_msg_id, channel_);
+				return owner_->co_interaction_followup_get(token_, fu_msg_id);
 			}
 			else
 			{
-				return owner_->co_interaction_followup_get(token_, fu_msg_id);
+				return owner_->co_message_get(fu_msg_id, channel_);
 			}
 		});
 	}
@@ -337,15 +341,15 @@ namespace discofloor
 		{
 			auto msg = new_msg;
 			msg.id = fu_msg_id;
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				owner_->interaction_followup_edit(token_, msg, callback);
+			}
+			else
 			{
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				owner_->message_edit(msg, callback);
-			}
-			else
-			{
-				owner_->interaction_followup_edit(token_, msg, callback);
 			}
 		});
 	}
@@ -356,15 +360,15 @@ namespace discofloor
 		{
 			auto msg = new_msg;
 			msg.id = fu_msg_id;
-			if (is_guild_interaction())
+			if (uses_token())
+			{
+				return owner_->co_interaction_followup_edit(token_, msg);
+			}
+			else
 			{
 				msg.guild_id = guild_;
 				msg.channel_id = channel_;
 				return owner_->co_message_edit(msg);
-			}
-			else
-			{
-				return owner_->co_interaction_followup_edit(token_, msg);
 			}
 		});
 	}
@@ -501,7 +505,14 @@ namespace discofloor
 			{
 				return;
 			}
-			update_timed_interaction(event, current_page() - 1);
+
+			// discord is fucking stupid and will let you "ghost-click" previous page on the first page, causing an exception
+			// this is because they re-enable the buttons before the reply (with the updated message) fully went through ???
+			// normally we wouldn't need this, but thanks to discord's awesome UI, it'd be nice to avoid unnecessary exceptions :3
+			if (current_page() > 1)
+			{
+				update_timed_interaction(event, current_page() - 1);
+			}
 			event.reply(dpp::ir_deferred_update_message, "");
 		}
 		else if (event.custom_id == generate_jump_page_custom_id())
@@ -527,7 +538,14 @@ namespace discofloor
 			{
 				return;
 			}
-			update_timed_interaction(event, current_page() + 1);
+
+			// discord is fucking stupid and will let you "ghost-click" next page on the last page, causing an exception
+			// this is because they re-enable the buttons before the reply (with the updated message) fully went through ???
+			// normally we wouldn't need this, but thanks to discord's awesome UI, it'd be nice to avoid unnecessary exceptions :3
+			if (current_page() < page_count())
+			{
+				update_timed_interaction(event, current_page() + 1);
+			}
 			event.reply(dpp::ir_deferred_update_message, "");
 		}
 		else if (event.custom_id == generate_last_page_custom_id())
@@ -652,7 +670,7 @@ namespace discofloor
 		size_t initial_page, dpp::snowflake interaction_id, dpp::cluster* owner, const std::string& token,
 		dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message, bool is_guild_interaction, uint32_t lifespan_seconds)
 		: id_(next_id_++), title_(title), contents_(contents), timeout_method_(tm), user_(user),
-		timed_interaction_(owner, token, guild, channel, message, is_guild_interaction, lifespan_seconds, [this](timed_interaction&) { on_timeout(); })
+		timed_interaction_(owner, token, guild, channel, message, is_guild_interaction, user == 0, lifespan_seconds, [this](timed_interaction&) { on_timeout(); })
 	{
 		if (tm >= tm_count)
 		{

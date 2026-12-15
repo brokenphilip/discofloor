@@ -91,6 +91,7 @@ namespace discofloor
 		dpp::snowflake channel_;
 		dpp::snowflake message_;
 		bool guild_interaction_;
+		bool ephemeral_;
 
 		on_timeout_fn on_timeout_;
 		std::atomic_bool timing_out_ = false;
@@ -155,13 +156,14 @@ namespace discofloor
 
 		// Construct a timed interaction using the standard lifespan (in seconds) and an on_timeout callback function
 		// This function accepts manually supplying interaction ID, owning cluster and token, as well as guild, channel and message IDs
-		timed_interaction(dpp::cluster* owner, const std::string& token, dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message, bool is_guild_interaction, uint32_t lifespan_seconds, on_timeout_fn on_timeout);
+		timed_interaction(dpp::cluster* owner, const std::string& token, dpp::snowflake guild, dpp::snowflake channel, dpp::snowflake message,
+			bool is_guild_interaction, bool is_ephemeral, uint32_t lifespan_seconds, on_timeout_fn on_timeout);
 
 		// Construct a timed interaction using the standard lifespan (in seconds) and an on_timeout callback function
 		// This function accepts the owning cluster as well as interaction object
 		timed_interaction(dpp::cluster* owner, const dpp::interaction& interaction, uint32_t lifespan_seconds, on_timeout_fn on_timeout)
 			: timed_interaction(owner, interaction.token, interaction.guild_id, interaction.channel_id, interaction.message_id,
-				interaction.is_guild_interaction(), lifespan_seconds, on_timeout) {}
+				interaction.is_guild_interaction(), interaction.msg.is_ephemeral(), lifespan_seconds, on_timeout) {}
 
 		// Construct a timed interaction using the standard lifespan (in seconds) and an on_timeout callback function
 		// This function accepts an interaction_create event
@@ -196,6 +198,10 @@ namespace discofloor
 		// Is this timed interaction from a guild-installed bot
 		// Returns false if it's from a user-installed bot instead
 		auto is_guild_interaction() const { return guild_ && channel_ && message_ && guild_interaction_; }
+
+		// Does this bot use an interaction token for its internal state?
+		// Returns false if it uses guild/channel/message IDs instead
+		auto uses_token() const { return !is_guild_interaction() || ephemeral_; }
 
 		// Get the owning cluster of this timed interaction
 		inline auto owner() const { return owner_; }
